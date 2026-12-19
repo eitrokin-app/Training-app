@@ -1,6 +1,17 @@
 <!doctype html>
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Training</title><link rel="manifest" href="./manifest.webmanifest"><meta name="theme-color" content="#fafafa"><style>
 *{box-sizing:border-box}body{font:17px system-ui,sans-serif;max-width:640px;margin:auto;padding:24px;color:#222;background:#fafafa}label{display:block;margin:12px 0}input,button{font:inherit;max-width:100%;padding:10px;border:1px solid #888;border-radius:8px}input:not([type=file]){display:block;width:100%}button{margin:8px 0;background:white}img{max-width:100%;max-height:240px}fieldset{border:1px solid #aaa;border-radius:8px;margin:16px 0}output{display:block;min-height:2em}
+/* Local exercise photos. Each sheet contains five rows of two equal poses. */
+select{font:inherit;max-width:100%;padding:10px;border:1px solid #888;border-radius:8px}
+.exercise-poses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.exercise-poses figure{min-width:0;margin:0}
+.exercise-poses figcaption{font-size:.875rem;font-weight:600;margin:0 0 6px}
+.pose-window{position:relative;overflow:hidden;aspect-ratio:5/3;border-radius:8px;background:#d0d0d0}
+.pose-window img{position:absolute;width:200%;height:500%;max-height:none;max-width:none;display:block;top:0;left:0}
+#poseNote{font-size:.85rem;color:#555}
+#poseError{color:#8f2019}
+@media(max-width:480px){.exercise-poses{grid-template-columns:1fr}}
+[hidden]{display:none!important}
 </style></head><body><h1>Training</h1><p>Lokales Profil – Entwicklungsstand</p><form id="profile"><fieldset><legend>Ausgangsdaten</legend><label>Datum<input name="start" type="date" required></label><label>Gewicht (kg)<input name="weight" type="number" min="1" max="500" step=".1" required></label><label>Bauchumfang (cm)<input name="waist" type="number" min="1" max="300" step=".1"></label><label>Brustumfang (cm)<input name="chest" type="number" min="1" max="300" step=".1"></label><label>Hüftumfang (cm)<input name="hip" type="number" min="1" max="300" step=".1"></label><label>Ausgangsfoto (optional)<input id="photo" type="file" accept="image/*"></label><img id="preview" alt="Ausgangsfoto" hidden><button type="button" id="removePhoto">Foto entfernen</button></fieldset><fieldset><legend>Ziel</legend><label>Zielgewicht (kg)<input name="goal" type="number" min="1" max="500" step=".1" required></label><label>Zieldatum<input name="end" type="date" required></label></fieldset><button type="submit">Profil speichern</button></form><button type="button" id="backup">Sicherung exportieren</button><label>Sicherung wiederherstellen<input id="restore" type="file" accept=".json,application/json"></label><output id="status" role="status"></output><script>
 "use strict";
 const key="training.profile.v1", form=document.getElementById("profile"), status=document.getElementById("status"), preview=document.getElementById("preview"), photo=document.getElementById("photo");
@@ -24,17 +35,49 @@ document.getElementById("removePhoto").onclick=()=>{if(busy)return;picture="";sh
 form.addEventListener("submit",event=>{event.preventDefault();if(busy)return;try{const data=validate({...Object.fromEntries(new FormData(form)),picture});localStorage.setItem(key,JSON.stringify(data));status.textContent="Profil lokal gespeichert.";}catch(e){status.textContent="Speichern fehlgeschlagen: "+e.message;}});
 document.getElementById("backup").onclick=()=>{try{const data=validate(JSON.parse(localStorage.getItem(key)||"null"));const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,profile:data})],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="training-sicherung.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);status.textContent="Sicherung enthält persönliche Daten. Privat aufbewahren.";}catch(e){status.textContent="Kein gültiges gespeichertes Profil vorhanden.";}};
 document.getElementById("restore").onchange=async e=>{const f=e.target.files[0];if(!f||busy)return;busy=true;try{if(f.size>2000000)throw Error("Datei zu groß");const data=JSON.parse(await f.text());if(data.version!==1)throw Error("Unbekannte Version");const d=validate(data.profile);if(d.picture){const img=new Image();img.src=d.picture;try{await img.decode();if(!img.naturalWidth||!img.naturalHeight||Math.max(img.naturalWidth,img.naturalHeight)>1000)throw Error();}catch(e){throw Error("Foto ist nicht dekodierbar oder zu groß");}}if(!confirm("Gespeichertes Profil durch Sicherung ersetzen?"))return;localStorage.setItem(key,JSON.stringify(d));apply(d);status.textContent="Sicherung wiederhergestellt.";}catch(err){status.textContent="Wiederherstellung fehlgeschlagen: "+err.message;}finally{e.target.value="";busy=false;}};
-</script><section id="workout"><h2>Training</h2><label>Programm<select id="program"><option value="warm">Aufwärmen (5 Min.)</option><option value="back">Bauch und Rücken (15 Min.)</option><option value="core">Stabilität (15 Min.)</option><option value="legs">Schultern und Beine (15 Min.)</option><option value="stretch">Dehnen (5 Min.)</option></select></label><p>Ruhig weiteratmen, Bewegungen kontrolliert ausführen. Bei Schmerzen, Schwindel oder Brustbeschwerden abbrechen.</p><h3 id="exercise"></h3><p id="instruction"></p><output id="clock" style="font-size:2rem;font-variant-numeric:tabular-nums"></output><button id="go">Start</button> <button id="pause">Pause</button> <button id="reset">Zurücksetzen</button><p id="phase" role="status"></p><p>Übungsbilder und fachliche Abnahme stehen noch aus.</p></section><script>
+</script><section id="workout"><h2>Training</h2><label>Programm<select id="program"><option value="warm">Aufwärmen (5 Min.)</option><option value="back">Bauch und Rücken (15 Min.)</option><option value="core">Stabilität (15 Min.)</option><option value="legs">Schultern und Beine (15 Min.)</option><option value="stretch">Dehnen (5 Min.)</option></select></label><p>Ruhig weiteratmen, Bewegungen kontrolliert ausführen. Bei Schmerzen, Schwindel oder Brustbeschwerden abbrechen.</p><h3 id="exercise"></h3><p id="instruction"></p><output id="clock" style="font-size:2rem;font-variant-numeric:tabular-nums"></output><button id="go">Start</button> <button id="pause">Pause</button> <button id="reset">Zurücksetzen</button><p id="phase" role="status"></p><div id="exerciseVisual" hidden>
+<h3 id="poseTitle"></h3>
+<div class="exercise-poses">
+<figure><figcaption>1. Ausgangsposition</figcaption><div class="pose-window"><img id="poseStart" alt=""></div></figure>
+<figure><figcaption>2. Bewegung / Endposition</figcaption><div class="pose-window"><img id="poseEnd" alt=""></div></figure>
+</div>
+<p id="poseCue"></p>
+<p id="poseNote">KI-generierte Bewegungsbilder; anatomisch noch nicht fachlich abgenommen. Die Bewegung kontrolliert und nur im angenehmen Bereich ausführen.</p>
+<p id="poseError" role="status" hidden>Übungsbild konnte nicht geladen werden. Bitte orientiere dich an der Anleitung.</p>
+</div></section><script>
 (()=>{
 const plans={
 warm:[["Gehen am Platz","Locker gehen und Arme mitschwingen."],["Schulterkreisen","Schultern langsam nach hinten kreisen."],["Hüftbeuge","Knie leicht beugen, Hüfte nach hinten führen."],["Seitwärtsschritte","Abwechselnd nach links und rechts treten."],["Fersenheben","Langsam auf die Zehenspitzen und zurück."]],
-back:[["Beckenheben","Rückenlage, Füße aufstellen, Becken kontrolliert anheben und senken."],["Dead Bug","Rückenlage, gegenüberliegenden Arm und Bein langsam absenken; Rücken stabil halten."],["Vierfüßler diagonal","Gegenüberliegenden Arm und Bein ausstrecken, Seiten wechseln."],["Beckenkippen","Rückenlage, Becken sanft vor und zurück kippen."],["Bauchcurl","Rückenlage, Schulterblätter leicht anheben, Nacken entspannt lassen."]],
+back:[["Beckenheben","Rückenlage, Füße aufstellen, Becken kontrolliert anheben und senken."],["Dead Bug","Rückenlage, gegenüberliegenden Arm und Bein langsam absenken; Rücken stabil halten."],["Vierfüßler diagonal","Gegenüberliegenden Arm und Bein ausstrecken, Seiten wechseln."],["Beckenkippen","Rückenlage, Knie gebeugt und Füße aufgestellt. Das Becken minimal kippen, sodass sich der untere Rücken sanft abflacht und wieder leicht löst. Das Gesäß bleibt am Boden."],["Bauchcurl","Rückenlage, Schulterblätter leicht anheben, Nacken entspannt lassen."]],
 core:[["Einbeinstand","Nahe einer stabilen Stütze stehen, Seiten wechseln."],["Fersengleiten","Rückenlage, eine Ferse langsam vor und zurück schieben."],["Seitliches Beinheben","Seitenlage, oberes Bein kontrolliert heben; Seiten wechseln."],["Vierfüßler Gewichtsverlagerung","Hände und Knie am Boden, Gewicht sanft verlagern."],["Tandemstand","Füße hintereinander stellen, bei Bedarf festhalten; Seiten wechseln."]],
 legs:[["Kniebeuge zum Stuhl","Hüfte nach hinten führen, Stuhl leicht berühren und aufstehen."],["Wandliegestütz","Hände an die Wand, Ellenbogen beugen und wieder strecken."],["Fersenheben","An stabiler Stütze langsam Fersen heben und senken."],["Seitliches Armheben","Arme ohne Gewicht bis höchstens Schulterhöhe anheben."],["Rückwärtsschritt","Mit Stütze abwechselnd einen Fuß nach hinten setzen und zurückholen."]],
-stretch:[["Wade","An der Wand ein Bein nach hinten stellen, Ferse am Boden; Seiten wechseln."],["Brust","Unterarm an Wand, Oberkörper sanft wegdrehen; Seiten wechseln."],["Hüftbeuger","Kleiner Ausfallschritt, Becken sanft nach vorne; Seiten wechseln."],["Oberschenkel hinten","Ferse vor dem Körper aufsetzen, Hüfte leicht nach hinten; Seiten wechseln."],["Schulter","Arm locker vor die Brust führen; Seiten wechseln."]]};
+stretch:[["Wade","An der Wand ein Bein nach hinten stellen, Ferse am Boden; Seiten wechseln."],["Brust","Auf einem stabilen Stuhl aufrecht sitzen; Arme seitlich auf Hüfthöhe öffnen, Schultern sanft nach hinten und unten führen."],["Hüftbeuger","Kleiner Ausfallschritt, Becken sanft nach vorne; Seiten wechseln."],["Oberschenkel hinten","Ferse vor dem Körper aufsetzen, Hüfte leicht nach hinten; Seiten wechseln."],["Schulter","Arm locker vor die Brust führen; Seiten wechseln."]]};
 const el=id=>document.getElementById(id),select=el("program");let elapsed=0,started=null,tick=null;
+const poseSheets={warm:"./assets/warm.webp",back:"./assets/back.webp",core:"./assets/core.webp",legs:"./assets/legs.webp",stretch:"./assets/stretch.webp"};
+let lastPose="";
+for(const id of ["poseStart","poseEnd"]){el(id).addEventListener("error",()=>{el("poseError").hidden=false;});}
+function renderPose(program,index,preview,done){
+ const target=el("exerciseVisual");
+ if(done){target.hidden=true;lastPose="";return;}
+ const key=program+":"+index+":"+preview;
+ if(key===lastPose)return;
+ lastPose=key;
+ const name=plans[program][index][0];
+ target.hidden=false;
+ el("poseTitle").textContent=preview?"Als Nächstes: "+name:name;el("poseTitle").hidden=!preview;
+ el("poseCue").textContent=plans[program][index][1];el("poseCue").hidden=!preview;
+ el("poseError").hidden=true;
+ for(const [id,col,label] of [["poseStart",0,"Ausgangsposition"],["poseEnd",1,"Bewegung"]]){
+  const img=el(id);
+  img.style.top=(-100*index)+"%";
+  img.style.left=(-100*col)+"%";
+  img.alt=name+" – "+label;
+  if(img.getAttribute("src")!==poseSheets[program])img.src=poseSheets[program];
+  else if(img.complete&&!img.naturalWidth)el("poseError").hidden=false;
+ }
+}
 function duration(){return ["warm","stretch"].includes(select.value)?300:900;}
-function render(){const t=Math.min(duration(),elapsed+(started===null?0:(performance.now()-started)/1000)), done=t>=duration(),slot=Math.min(duration()-1,Math.floor(t)),i=Math.floor(slot/60)%5,sec=slot%60,rest=sec>=40,ex=plans[select.value][i],left=Math.ceil(duration()-t);el("exercise").textContent=done?"Einheit beendet":rest?"Pause":ex[0];el("instruction").textContent=done?"":rest?"Nächste Übung vorbereiten.":ex[1];el("clock").textContent=Math.floor(left/60)+":"+String(left%60).padStart(2,"0");el("phase").textContent=done?"Fertig":(rest?"Pause":"Übung")+" · "+(rest?60-sec:40-sec)+" s · Runde "+(Math.floor(slot/300)+1);if(done){elapsed=duration();started=null;clearInterval(tick);tick=null;}el("go").disabled=started!==null||done;el("pause").disabled=started===null;select.disabled=started!==null||elapsed>0&&!done;}
+function render(){const t=Math.min(duration(),elapsed+(started===null?0:(performance.now()-started)/1000)), done=t>=duration(),slot=Math.min(duration()-1,Math.floor(t)),i=Math.floor(slot/60)%5,sec=slot%60,rest=sec>=40,ex=plans[select.value][i],left=Math.ceil(duration()-t);el("exercise").textContent=done?"Einheit beendet":rest?"Pause":ex[0];el("instruction").textContent=done?"":rest?"Nächste Übung vorbereiten.":ex[1];el("clock").textContent=Math.floor(left/60)+":"+String(left%60).padStart(2,"0");el("phase").textContent=done?"Fertig":(rest?"Pause":"Übung")+" · "+(rest?60-sec:40-sec)+" s · Runde "+(Math.floor(slot/300)+1);renderPose(select.value,rest?(i+1)%5:i,rest,done||(rest&&slot>=duration()-20));if(done){elapsed=duration();started=null;clearInterval(tick);tick=null;}el("go").disabled=started!==null||done;el("pause").disabled=started===null;select.disabled=started!==null||elapsed>0&&!done;}
 el("go").onclick=()=>{if(started!==null||elapsed>=duration())return;started=performance.now();tick=setInterval(render,200);render();};el("pause").onclick=()=>{if(started===null)return;elapsed=Math.min(duration(),elapsed+(performance.now()-started)/1000);started=null;clearInterval(tick);tick=null;render();};function reset(){clearInterval(tick);tick=null;elapsed=0;started=null;render();}el("reset").onclick=reset;select.onchange=reset;render();
 })();
 </script><script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(error=>console.warn("Offline-Modus nicht verfügbar",error)));}</script></body></html>
