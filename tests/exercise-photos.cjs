@@ -61,6 +61,37 @@ const types={'.html':'text/html; charset=utf-8','.webp':'image/webp','.js':'appl
   await context.setOffline(true);await page.reload();
   for(const [program,names] of Object.entries(plans)){await page.selectOption('#program',program);await checkPose(program,0,names[0]);}
   console.log('5/5 offline images decoded after reload');
+
+  // Synthetic profile, photo, backup and timer regression.
+  for(const [name,value] of Object.entries({start:'2026-01-01',weight:'88',waist:'90',chest:'100',hip:'95',goal:'78',end:'2026-06-01'})) await page.locator('[name="'+name+'"]').fill(value);
+  await page.locator('#photo').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64')});
+  await page.waitForFunction(()=>!document.getElementById('preview').hidden);
+  await page.locator('#profile button[type=submit]').click();
+  assert.equal(await page.locator('#status').textContent(),'Profil lokal gespeichert.');
+  await page.reload();
+  assert.equal(await page.locator('[name=weight]').inputValue(),'88');
+  assert.equal(await page.locator('#preview').isVisible(),true);
+  const downloadPromise=page.waitForEvent('download');
+  await page.locator('#backup').click();
+  const download=await downloadPromise;
+  const backup=await fs.readFile(await download.path());
+  const parsed=JSON.parse(backup.toString());
+  assert.equal(parsed.profile.weight,'88');assert.ok(parsed.profile.picture.startsWith('data:image/jpeg;base64,'));
+  await page.locator('[name=weight]').fill('80');
+  await page.locator('#profile button[type=submit]').click();
+  page.once('dialog',d=>d.accept());
+  await page.locator('#restore').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:backup});
+  await page.waitForFunction(()=>document.getElementById('status').textContent==='Sicherung wiederhergestellt.');
+  assert.equal(await page.locator('[name=weight]').inputValue(),'88');
+  await page.selectOption('#program','back');
+  await page.locator('#go').click();await page.clock.fastForward(10000);
+  await page.locator('#pause').click();const paused=await page.locator('#clock').textContent();
+  await page.clock.fastForward(30000);assert.equal(await page.locator('#clock').textContent(),paused);
+  await page.locator('#go').click();await page.clock.fastForward(900000);
+  assert.equal(await page.locator('#clock').textContent(),'0:00');
+  assert.equal(await page.locator('#exercise').textContent(),'Einheit beendet');
+  await page.locator('#reset').click();assert.equal(await page.locator('#clock').textContent(),'15:00');
+  console.log('Synthetic profile, photo, backup/restore and timer passed');
   // Screenshot a representative exercise, with no user data in the profile.
   await page.selectOption('#program','back');await page.locator('#exerciseVisual').scrollIntoViewIfNeeded();
   await page.screenshot({path:process.env.SCREENSHOT_PATH||'/tmp/training-photos-mobile.png'});
